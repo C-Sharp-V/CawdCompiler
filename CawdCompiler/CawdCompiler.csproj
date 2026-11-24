@@ -38,6 +38,7 @@
         <PackageReadmeFile>README-short.md</PackageReadmeFile>
         <PackageTags>C#V;compiler;verification</PackageTags>
 
+        <PackAsTool>true</PackAsTool>
         <ToolPackageRuntimeIdentifiers>$(RuntimeIdentifiers)</ToolPackageRuntimeIdentifiers>
         <PublishDocumentationFile>false</PublishDocumentationFile>
     </PropertyGroup>

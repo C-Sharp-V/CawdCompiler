@@ -1,5 +1,5 @@
 @echo off
-rem Packs the application as a dotnet tool: the release variant in the nuget folder, and the debug variant in the nuget-debug folder.
+rem Packs the compiler as a dotnet tool package, used only as input to the C-Sharp-V.Verification package: the release variant in the nuget folder, and the debug variant in the nuget-debug folder.
 rem Each variant is made of the top-level package and one package for each supported runtime identifier, and the previous ones are deleted first.
 setlocal
 
