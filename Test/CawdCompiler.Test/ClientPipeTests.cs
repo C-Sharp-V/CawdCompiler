@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Threading;
+using CSharpV.Cawd.Interface;
 using NUnit.Framework;
 
 [TestFixture]
@@ -48,6 +49,40 @@ internal sealed class ClientPipeTests
         }
 
         Assert.That(() => ReadUntilFrame(Pipe), Throws.TypeOf<EndOfStreamException>().With.Message.EqualTo("The client disconnected before the request was complete."));
+    }
+
+    // A length of 0 is valid for a result, but a request has at least the header that precedes its data.
+    [Test]
+    public void TestLengthTooShortForRequest()
+    {
+        string PipeName = $"CawdCompilerTest-{Guid.NewGuid():N}";
+        using ClientPipe Pipe = new(PipeName, ClientPipe.CreateServer);
+        using NamedPipeClientStream Client = new(".", PipeName, PipeDirection.InOut);
+        Client.Connect(Sample.WaitTimeout);
+        Client.Write(new byte[Constants.FrameHeaderSize]);
+
+        Assert.That(() => ReadUntilFrame(Pipe), Throws.TypeOf<InvalidDataException>().With.Message.EqualTo("The length of the request is invalid."));
+    }
+
+    // Nothing of a complete frame is kept, so the next frame is read from its beginning.
+    [Test]
+    public void TestTwoFramesOnSameConnection()
+    {
+        string PipeName = $"CawdCompilerTest-{Guid.NewGuid():N}";
+        byte[] FirstRequest = Sample.CreateRequest(Sample.CompilationId, Sample.CodeBase);
+        byte[] SecondRequest = Sample.CreateRequest(Sample.CompilationId + 1, Sample.CodeBase);
+        using ClientPipe Pipe = new(PipeName, ClientPipe.CreateServer);
+        using NamedPipeClientStream Client = new(".", PipeName, PipeDirection.InOut);
+        Client.Connect(Sample.WaitTimeout);
+        Client.Write(FirstRequest);
+        Client.Write(SecondRequest);
+
+        byte[] FirstFrame = ReadUntilFrame(Pipe);
+        byte[] SecondFrame = ReadUntilFrame(Pipe);
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(FirstFrame, Is.EqualTo(FirstRequest));
+        Assert.That(SecondFrame, Is.EqualTo(SecondRequest));
     }
 
     // The wait for a client fails: the failure is reported, rather than the error of reading a pipe that is not connected.
@@ -134,12 +169,15 @@ internal sealed class ClientPipeTests
         Assert.That(Pipe.Stream, Is.Not.SameAs(FailedServer));
     }
 
-    private static void ReadUntilFrame(ClientPipe pipe)
+    private static byte[] ReadUntilFrame(ClientPipe pipe)
     {
         Stopwatch Elapsed = Stopwatch.StartNew();
+        byte[]? Frame;
 
-        while (!pipe.TryReadFrame(out _) && Elapsed.Elapsed < Sample.WaitTimeout)
+        while (!pipe.TryReadFrame(out Frame) && Elapsed.Elapsed < Sample.WaitTimeout)
             Thread.Sleep(10);
+
+        return Frame ?? [];
     }
 
     private static bool WaitForConnection(ClientPipe pipe)

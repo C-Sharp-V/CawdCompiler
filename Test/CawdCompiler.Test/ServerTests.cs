@@ -152,6 +152,28 @@ internal sealed class ServerTests
         Assert.That(Result.IsTruncated, Is.True);
     }
 
+    // The client is already reading when the result is sent: with two writes, this read would return the notification alone.
+    [Test]
+    public void TestReadyAndResultInSingleWrite()
+    {
+        using ServerHost Host = new((id, codeBase, heartbeat, token) =>
+        {
+            Thread.Sleep(500);
+            return Sample.Verified(id);
+        });
+        using TestClient Client = Host.Connect();
+
+        Client.Send(Sample.CreateRequest(Sample.CompilationId, Sample.CodeBase));
+        Notification Received = Client.ReadNotification();
+        byte[] Bytes = Client.ReadOnce();
+        byte[] ReadyBytes = DataExchange.GetNotificationBytes(Notification.Ready);
+        byte[] Frame = DataExchange.GetVerificationResultBytes(Sample.Verified(Sample.CompilationId), truncate: true);
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Received, Is.EqualTo(Notification.Received));
+        Assert.That(Bytes, Is.EqualTo([.. ReadyBytes, .. Frame]));
+    }
+
     [Test]
     public void TestSummary()
     {
@@ -210,6 +232,43 @@ internal sealed class ServerTests
         using IDisposable Scope = Assert.EnterMultipleScope();
         Assert.That(Result, Is.EqualTo(Sample.Verified(Sample.CompilationId)));
         Assert.That(NextResult, Is.EqualTo(Sample.Verified(Sample.CompilationId + 1)));
+    }
+
+    // The main loop has stopped, so an error that reaches the loop of the compilation thread makes the thread exit without disconnecting the client. The pipes are not closed either while the other verification runs.
+    [Test]
+    public void TestSummaryWriteErrorAfterMainLoopStopped()
+    {
+        const long SilentId = 1;
+        const long SummaryId = 2;
+
+        string TriggerFilePath = Path.Combine(Path.GetTempPath(), $"CawdCompilerTest-{Guid.NewGuid():N}", "Missing", "Trigger.txt");
+        CodeBase CodeBase = Sample.CodeBase with { TriggerFilePath = TriggerFilePath };
+        using ManualResetEventSlim Gate = new();
+        using ServerHost Host = new(
+            (id, codeBase, heartbeat, token) =>
+            {
+                if (id == SilentId)
+                    _ = Gate.Wait(Sample.WaitTimeout, token);
+
+                return Sample.Verified(id);
+            },
+            pipeCount: 2,
+            threadCount: 2);
+        using TestClient SilentClient = Host.Connect(0);
+        using TestClient SummaryClient = Host.Connect(1);
+
+        SilentClient.Send(Sample.CreateRequest(SilentId, Sample.CodeBase));
+        Notification Received = SilentClient.ReadNotification();
+        SummaryClient.Send(Sample.CreateRequest(SummaryId, CodeBase));
+        _ = SummaryClient.ReadUntilReady();
+        VerificationResult Result = SummaryClient.ReadResult();
+        bool IsClosed = SummaryClient.IsClosedByCompiler();
+        Gate.Set();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Received, Is.EqualTo(Notification.Received));
+        Assert.That(Result, Is.EqualTo(Sample.Verified(SummaryId)));
+        Assert.That(IsClosed, Is.True);
     }
 
     [Test]

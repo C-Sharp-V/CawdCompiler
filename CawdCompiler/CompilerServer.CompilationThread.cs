@@ -131,8 +131,8 @@ internal sealed partial class CompilerServer
                 : InvalidResult;
             byte[] Frame = DataExchange.GetVerificationResultBytes(Result, truncate: true);
 
-            WriteNotification(Pipe, Notification.Ready);
-            Pipe.Write(Frame);
+            // A single write, so that a client that polls the pipe doesn't read the notification before the frame is available.
+            Pipe.Write([.. DataExchange.GetNotificationBytes(Notification.Ready), .. Frame]);
             WaitForClientDisconnect(Pipe);
 
             // The summary triggers the analyzer to present the result, so it is written only after the analyzer has read it.

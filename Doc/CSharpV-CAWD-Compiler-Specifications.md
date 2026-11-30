@@ -196,7 +196,7 @@ To call the CawdEngine, the thread:
 + Deserializes the code base from the `Data` of the `BufferBlock` with the `DeserializeCodeBase` method of the CAWD interface. If the method throws `InvalidDataException`, the thread doesn't call the engine: the verification result has the compilation ID of the request, the `InvalidCodeBase` status and the message `The code base cannot be read: {0}`, where `{0}` is the message of the exception, and the thread goes to the step that creates the frame of the result.
 + Runs the verification (see below).
 + When `Verify` returns a result, creates the frame of the verification result with `GetVerificationResultBytes`, with `truncate` set to `true`.
-+ Emits a `Ready` notification and writes the frame to the client pipe.
++ Writes a `Ready` notification followed by the frame to the client pipe, in a single write, so that a client normally doesn't read the notification before the frame is available. This is not guaranteed: a client must be prepared to read the frame in several parts.
 
 To run the verification, the thread calls the `Verify` method of the engine in parallel with itself. The engine calls the callback given to `Verify` from the thread that called `Verify`, and while Dafny runs, from a thread of the thread pool. Writing to the client pipe in the callback could block the engine, or throw an exception in the engine when the client has disconnected. For this reason, `Verify` runs in parallel with the compilation thread, and the compilation thread is the only thread that writes to the client pipe:
 + The callback only records that the verification made progress, for example by storing the value of `Stopwatch.GetTimestamp()` with `Interlocked.Exchange`. It never blocks and never throws, as the engine requires.

@@ -58,6 +58,16 @@ internal sealed class TestClient : IDisposable
         return DataExchange.ToVerificationResult(Frame);
     }
 
+    // Returns the bytes obtained from a single read.
+    public byte[] ReadOnce()
+    {
+        byte[] Buffer = new byte[Constants.PipeSize];
+        using CancellationTokenSource TimeoutSource = new(Sample.WaitTimeout);
+        int Count = Pipe.ReadAsync(Buffer, TimeoutSource.Token).AsTask().GetAwaiter().GetResult();
+
+        return Buffer[..Count];
+    }
+
     // Returns true if the compiler closed the connection before sending anything else.
     public bool IsClosedByCompiler()
     {
