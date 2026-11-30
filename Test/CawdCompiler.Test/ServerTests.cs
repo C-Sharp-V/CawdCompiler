@@ -161,16 +161,21 @@ internal sealed class ServerTests
 
         try
         {
+            bool IsWrittenBeforeDisconnect;
+
             using (TestClient Client = Host.Connect())
             {
                 Client.Send(Sample.CreateRequest(Sample.CompilationId, CodeBase));
                 _ = Client.ReadUntilReady();
                 _ = Client.ReadResult();
+                Thread.Sleep(500);
+                IsWrittenBeforeDisconnect = File.Exists(TriggerFilePath);
             }
 
             bool IsParsed = TryReadSummary(TriggerFilePath, out long CompilationId, out DateTime Timestamp);
 
             using IDisposable Scope = Assert.EnterMultipleScope();
+            Assert.That(IsWrittenBeforeDisconnect, Is.False);
             Assert.That(IsParsed, Is.True);
             Assert.That(CompilationId, Is.EqualTo(Sample.CompilationId));
             Assert.That(DateTime.UtcNow - Timestamp, Is.LessThan(Sample.WaitTimeout));
@@ -187,15 +192,24 @@ internal sealed class ServerTests
         string TriggerFilePath = Path.Combine(Path.GetTempPath(), $"CawdCompilerTest-{Guid.NewGuid():N}", "Missing", "Trigger.txt");
         CodeBase CodeBase = Sample.CodeBase with { TriggerFilePath = TriggerFilePath };
         using ServerHost Host = new((id, codeBase, heartbeat, token) => Sample.Verified(id));
-        using TestClient Client = Host.Connect();
+        VerificationResult Result;
 
-        // The client reads late: the error must not disconnect it, which would discard the result.
-        Client.Send(Sample.CreateRequest(Sample.CompilationId, CodeBase));
-        Thread.Sleep(500);
-        _ = Client.ReadUntilReady();
-        VerificationResult Result = Client.ReadResult();
+        using (TestClient Client = Host.Connect())
+        {
+            Client.Send(Sample.CreateRequest(Sample.CompilationId, CodeBase));
+            _ = Client.ReadUntilReady();
+            Result = Client.ReadResult();
+        }
 
+        // The error occurs after the client disconnects: the next client is served on the same pipe.
+        using TestClient NextClient = Host.Connect();
+        NextClient.Send(Sample.CreateRequest(Sample.CompilationId + 1, Sample.CodeBase));
+        _ = NextClient.ReadUntilReady();
+        VerificationResult NextResult = NextClient.ReadResult();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
         Assert.That(Result, Is.EqualTo(Sample.Verified(Sample.CompilationId)));
+        Assert.That(NextResult, Is.EqualTo(Sample.Verified(Sample.CompilationId + 1)));
     }
 
     [Test]

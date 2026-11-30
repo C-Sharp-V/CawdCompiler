@@ -10,7 +10,7 @@ The CAWD compiler is a background process used by other processes when they need
 
 It is packaged as an executable for the x64 platforms supported by .NET 10 (Windows, Linux and macOS).
 
-The CAWD compiler communicates with other processes using pipes in both directions. These clients can either wait for the result or, in the case of analyzers in an IDE such as Visual Studio, let the CAWD compiler run on its own. When the result of a compilation is available the compiler writes a short summary in a file, triggering analyzers to read the result.
+The CAWD compiler communicates with other processes using pipes in both directions. These clients can either wait for the result or, in the case of analyzers in an IDE such as Visual Studio, let the CAWD compiler run on its own. Once the client has read the result of a compilation and disconnected, the compiler writes a short summary in a file, triggering analyzers to present the result to the user.
 
 ## Architecture
 
@@ -108,7 +108,7 @@ The rest of this document assumes `--info` is not provided.
 ### Startup
 
 Once started, the instance does the following:
-+ Creates as many client pipes as requested. Client pipes are current user only, one-to-one and bidirectional. Their input and output buffers are `PipeSize` bytes (see the Constants section of the CAWD interface specification), so that a complete frame or a notification can be written without waiting for the other side to read it: the compilation thread writes the result before the summary file that triggers the analyzer to read it. The pipe name is obtained using the `GetPipeName` method of the CAWD interface. Pipes are created in reverse order, ending with `-#0`, so that clients looking for a pipe to open are certain that others have already been created.
++ Creates as many client pipes as requested. Client pipes are current user only, one-to-one and bidirectional. Their input and output buffers are `PipeSize` bytes (see the Constants section of the CAWD interface specification), so that a complete frame or a notification can be written without waiting for the other side to read it: the compilation thread writes the result without waiting for the client, which can read it later, for example the next time the analyzer polls the pipe. The pipe name is obtained using the `GetPipeName` method of the CAWD interface. Pipes are created in reverse order, ending with `-#0`, so that clients looking for a pipe to open are certain that others have already been created.
 + Creates a single instance of the `Verifier` class of the engine, with the default `VerifierOptions`. All the compilation threads use this instance, which the engine allows to be called concurrently, so that the location of Dafny, the framework library and the references the engine may keep are shared by all the verifications. In this version, the compiler has no option to change the `VerifierOptions`.
 + Creates and starts as many compilation threads as requested.
 
@@ -211,8 +211,9 @@ To run the verification, the thread calls the `Verify` method of the engine in p
 The compiler sends `Busy` only when the engine reports activity: it doesn't send notifications to compensate for an engine that reports activity too rarely. The engine is designed to report activity sufficiently often (see the Heartbeat section of the CAWD engine specification), and a client detects a verification that no longer progresses when the notifications stop. A consequence is that if the engine no longer reports activity and the client has disconnected, no notification is written, and the compiler doesn't detect that the client is gone: the verification continues until the engine returns. This is accepted.
 
 To send the result, the thread:
-+ If the code base was deserialized and its `TriggerFilePath` is not the empty string, prepares a buffer containing a summary of the result and writes this summary to the file. The summary contains the compilation ID and a timestamp (see the `GenerateSummary` method in the interface). Write errors are ignored. It is the responsibility of the analyzer to provide a valid path.
-+ Waits with a timeout of 10 seconds until the client disconnects, then disconnects its end of the client pipe, and sets the pipe ownership to `None`.
++ Waits with a timeout of 10 seconds until the client disconnects.
++ If the code base was deserialized and its `TriggerFilePath` is not the empty string, prepares a buffer containing a summary of the result and writes this summary to the file. The summary contains the compilation ID and a timestamp (see the `GenerateSummary` method in the interface). The summary triggers the analyzer to present the result to the user, so it is written only after the wait, when the analyzer has read the result. Write errors are ignored. It is the responsibility of the analyzer to provide a valid path.
++ Disconnects its end of the client pipe, and sets the pipe ownership to `None`.
 
 The compilation thread catches all exceptions, including those thrown when writing to the client pipe:
 + If `ExitRequested` is `true`, the thread exits.

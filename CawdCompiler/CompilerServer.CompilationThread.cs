@@ -133,11 +133,12 @@ internal sealed partial class CompilerServer
 
             WriteNotification(Pipe, Notification.Ready);
             Pipe.Write(Frame);
+            WaitForClientDisconnect(Pipe);
 
+            // The summary triggers the analyzer to present the result, so it is written only after the analyzer has read it.
             if (CodeBase is not null)
                 WriteSummary(CodeBase.TriggerFilePath, Block.CompilationId);
 
-            WaitForClientDisconnect(Pipe);
             ReleasePipe(request.Pipe);
         }
     }
