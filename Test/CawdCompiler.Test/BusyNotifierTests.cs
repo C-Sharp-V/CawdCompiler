@@ -34,6 +34,26 @@ internal sealed class BusyNotifierTests
         Assert.That(IsSent, Is.False);
     }
 
+    // The interval is counted from the previous notification, not from the creation of the notifier.
+    [Test]
+    public void TestNoNotificationBeforeIntervalSincePrevious()
+    {
+        using ControlledStream Stream = new();
+        BusyNotifier Notifier = new(Stream);
+        Notifier.Beat();
+        Thread.Sleep(WaitedInterval);
+
+        bool IsFirstSent = Notifier.TrySend();
+        Stream.CompleteWrite();
+        Notifier.Beat();
+        bool IsSecondSent = Notifier.TrySend();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(IsFirstSent, Is.True);
+        Assert.That(IsSecondSent, Is.False);
+        Assert.That(Stream.WriteCount, Is.EqualTo(1));
+    }
+
     [Test]
     public void TestPendingNotificationIsNotWaited()
     {

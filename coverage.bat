@@ -20,8 +20,8 @@ set REPORTGENERATOR_EXE=".\packages\%REPORTGENERATOR%\tools\net8.0\ReportGenerat
 nuget install ReportGenerator -Version %REPORTGENERATOR_VERSION% -OutputDirectory packages
 dotnet tool install -g dotnet-stryker --version 4.16.0
 
-if '%TOKEN%' == '' goto error_console1
-if not exist %REPORTGENERATOR_EXE% goto error_console2
+if '%TOKEN%' == '' goto error_token_not_set
+if not exist %REPORTGENERATOR_EXE% goto error_package_not_found
 
 if exist ".\Test\%TESTPROJECTNAME%\publish" rd /S /Q ".\Test\%TESTPROJECTNAME%\publish"
 
@@ -31,9 +31,9 @@ if exist .\Test\%TESTPROJECTNAME%\*.log del .\Test\%TESTPROJECTNAME%\*.log
 if exist %RESULTFILEPATH% del %RESULTFILEPATH%
 
 dotnet test --output Detailed --coverage --coverage-output-format cobertura --coverage-output %RESULTFILEPATH%
+if errorlevel 1 goto error_tests_failed
 
-if not exist %RESULTFILEPATH% goto end
-%REPORTGENERATOR_EXE% -reports:%RESULTFILEPATH% -targetdir:.\CoverageReports -reporttypes:Html;TextSummary "-assemblyfilters:+%PROJECTNAME%" "-filefilters:-*.g.cs"
+%REPORTGENERATOR_EXE% -reports:%RESULTFILEPATH% -targetdir:.\CoverageReports -reporttypes:Html;TextSummary "-assemblyfilters:+%PROJECTNAME%" "-filefilters:-*.g.cs;-*\C-Sharp-V.StrykerTools\*"
 
 dotnet stryker --project "%PROJECTNAME%.csproj" --test-project ".\Test\%TESTPROJECTNAME%\%TESTPROJECTNAME%.csproj" --config-file ".\Test\%TESTPROJECTNAME%\stryker-config.json" --configuration:%CONFIGURATION% --output ".\Test\%TESTPROJECTNAME%" --reporter "html" --reporter "progress" --reporter "json"
 if exist .\Test\%TESTPROJECTNAME%\.gitignore del .\Test\%TESTPROJECTNAME%\.gitignore
@@ -46,16 +46,16 @@ powershell -NoProfile -Command "foreach ($Name in @('\')) { $Path = '.\Test\Cawd
 
 goto end
 
-:error_console1
+:error_token_not_set
 echo ERROR: CodeCov token not set.
 goto end
 
-:error_console2
+:error_package_not_found
 echo ERROR: ReportGenerator not found.
 goto end
 
-:error_not_built
-echo ERROR: %TESTPROJECTNAME%.dll not built.
+:error_tests_failed
+echo ERROR: Tests failed.
 goto end
 
 :end

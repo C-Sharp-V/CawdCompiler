@@ -10,15 +10,15 @@
 
         <AssemblyName>CawdCompiler</AssemblyName>
         <RootNamespace>CSharpV.Cawd.Compiler</RootNamespace>
-        <Version>1.0.4</Version>
+        <Version>1.1.0</Version>
         <Authors>David Le Bansais</Authors>
         <Company>C-Sharp-V</Company>
         <Product />
         <Title>C#V CAWD Compiler</Title>
         <Description>The C#V Contract Analysis With Dafny Compiler.</Description>
         <Copyright>Copyright © 2026 C-Sharp-V</Copyright>
-        <AssemblyVersion>1.0.4.5</AssemblyVersion>
-        <FileVersion>1.0.4.5</FileVersion>
+        <AssemblyVersion>1.1.0.6</AssemblyVersion>
+        <FileVersion>1.1.0.6</FileVersion>
         <RepositoryUrl>https://github.com/C-Sharp-V/CawdCompiler</RepositoryUrl>
         <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
 
@@ -93,9 +93,9 @@
     <ItemGroup>
         <PackageReference Include="C-Sharp-V.CawdEngine-Debug" Version="1.0.3" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdEngine" Version="1.0.3" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
-        <PackageReference Include="C-Sharp-V.CawdInterface-Debug" Version="1.0.0" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
-        <PackageReference Include="C-Sharp-V.CawdInterface" Version="1.0.0" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
-        <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.2.0" />
+        <PackageReference Include="C-Sharp-V.CawdInterface-Debug" Version="1.1.0" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
+        <PackageReference Include="C-Sharp-V.CawdInterface" Version="1.1.0" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
+        <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.3.1" />
     </ItemGroup>
 
 </Project>

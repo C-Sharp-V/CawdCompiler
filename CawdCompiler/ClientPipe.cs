@@ -9,10 +9,10 @@ using System.Threading.Tasks;
 using CSharpV.Cawd.Interface;
 
 /// <summary>
-/// A client pipe of the compiler, with the state of the connection and of the request being read.
+/// A client pipe of the compiler, with the state of the connection and of the header of the request being read.
 /// </summary>
 /// <remarks>
-/// The pipe is used by one thread at a time, the one that owns it: the main thread while it connects and reads, a compilation thread while it handles the request.
+/// The pipe is used by one thread at a time, the one that owns it: the main thread while it connects and reads the header of the request, a compilation thread while it reads the data of the request and handles it.
 /// </remarks>
 [DebuggerDisplay("{Name,nq}")]
 internal sealed class ClientPipe : IDisposable
@@ -47,17 +47,19 @@ internal sealed class ClientPipe : IDisposable
     #endregion
 
     /// <summary>
-    /// Reads the request of the client without waiting, and returns the complete frame once all its bytes have been read.
+    /// Reads the header of the request of the client without waiting, and decodes it once all its bytes have been read. The data that follows the header is not read.
     /// </summary>
-    /// <param name="frame">The complete frame of the request, length included, when the method returns <see langword="true"/>.</param>
-    /// <returns><see langword="true"/> if a complete frame has been read; <see langword="false"/> if the client is not connected yet, or the frame is not complete yet.</returns>
-    /// <exception cref="EndOfStreamException">The client disconnected before the frame was complete.</exception>
-    /// <exception cref="InvalidDataException">The length of the frame is invalid.</exception>
+    /// <param name="header">The header of the request, with an empty <see cref="BufferBlock.Data"/>, when the method returns <see langword="true"/>.</param>
+    /// <param name="dataLength">The length of the data that follows the header when the method returns <see langword="true"/>; otherwise, 0.</param>
+    /// <returns><see langword="true"/> if a complete header has been read; <see langword="false"/> if the client is not connected yet, or the header is not complete yet.</returns>
+    /// <exception cref="EndOfStreamException">The client disconnected before the header was complete.</exception>
+    /// <exception cref="InvalidDataException">The length of the request is invalid.</exception>
     /// <exception cref="IOException">The pipe cannot be read.</exception>
     /// <exception cref="ObjectDisposedException">The pipe could not be created again after a failure.</exception>
-    public bool TryReadFrame([NotNullWhen(true)] out byte[]? frame)
+    public bool TryReadHeader([NotNullWhen(true)] out BufferBlock? header, out int dataLength)
     {
-        frame = null;
+        header = null;
+        dataLength = 0;
 
         if (!ConnectionTask.IsCompleted)
             return false;
@@ -66,7 +68,7 @@ internal sealed class ClientPipe : IDisposable
 
         while (true)
         {
-            ReadTask ??= StartRead();
+            ReadTask ??= Stream.ReadAsync(Header.AsMemory(Offset)).AsTask();
 
             if (!ReadTask.IsCompleted)
                 return false;
@@ -75,11 +77,11 @@ internal sealed class ClientPipe : IDisposable
             ReadTask = null;
 
             if (Count == 0)
-                throw new EndOfStreamException("The client disconnected before the request was complete.");
+                throw new EndOfStreamException("The client disconnected before the header of the request was complete.");
 
             Offset += Count;
 
-            if (TryCompleteFrame(out frame))
+            if (TryCompleteHeader(out header, out dataLength))
                 return true;
         }
     }
@@ -142,32 +144,22 @@ internal sealed class ClientPipe : IDisposable
                Constants.PipeSize,
                Constants.PipeSize);
 
-    // The length is read alone first, so that the bytes of the content are read into the frame that is allocated once the length is known.
-    private Task<int> StartRead()
-        => Frame is null
-            ? Stream.ReadAsync(Header.AsMemory(Offset)).AsTask()
-            : Stream.ReadAsync(Frame.AsMemory(Offset)).AsTask();
-
-    private bool TryCompleteFrame([NotNullWhen(true)] out byte[]? frame)
+    // The length is checked as soon as its bytes are read, so that a client that sends an invalid length is not kept waiting for the rest of the header.
+    private bool TryCompleteHeader([NotNullWhen(true)] out BufferBlock? header, out int dataLength)
     {
-        frame = null;
+        header = null;
+        dataLength = 0;
 
-        if (Frame is null)
-        {
-            if (Offset < Constants.FrameHeaderSize)
-                return false;
+        if (Offset >= Constants.FrameHeaderSize && !DataExchange.TryGetFrameLength(Header, isRequest: true, out _))
+            throw new InvalidDataException("The length of the request is invalid.");
 
-            if (!DataExchange.TryGetFrameLength(Header, isRequest: true, out int Length))
-                throw new InvalidDataException("The length of the request is invalid.");
-
-            Frame = new byte[Constants.FrameHeaderSize + Length];
-            Header.CopyTo(Frame, 0);
-        }
-
-        if (Offset < Frame.Length)
+        if (Offset < Constants.RequestHeaderSize)
             return false;
 
-        frame = Frame;
+        bool IsValid = DataExchange.TryGetRequestHeader(Header, out BufferBlock Decoded, out dataLength);
+        Debug.Assert(IsValid, "The length of the request has been checked.");
+
+        header = Decoded;
         ResetRead();
         return true;
     }
@@ -175,14 +167,12 @@ internal sealed class ClientPipe : IDisposable
     private void ResetRead()
     {
         ReadTask = null;
-        Frame = null;
         Offset = 0;
     }
 
-    private readonly byte[] Header = new byte[Constants.FrameHeaderSize];
+    private readonly byte[] Header = new byte[Constants.RequestHeaderSize];
     private readonly Func<string, NamedPipeServerStream> CreateServerHandler;
     private Task ConnectionTask;
     private Task<int>? ReadTask;
-    private byte[]? Frame;
     private int Offset;
 }

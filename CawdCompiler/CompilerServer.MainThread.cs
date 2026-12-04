@@ -3,8 +3,8 @@ namespace CSharpV.Cawd.Compiler;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Threading;
 using CSharpV.Cawd.Interface;
+using CSharpV.StrykerTools;
 
 /// <content>
 /// Contains the loop of the main thread.
@@ -20,7 +20,8 @@ internal sealed partial class CompilerServer
 
         while (true)
         {
-            Thread.Sleep(LoopDelay);
+            TimeSpan SleepDuration = LoopDelay.Sleep();
+            Debug.Assert(SleepDuration == LoopDelay, "The thread sleeps for the provided duration.");
 
             if (ThreadBusy)
             {
@@ -28,7 +29,7 @@ internal sealed partial class CompilerServer
                 ThreadBusy = false;
             }
 
-            if (InactivityStopwatch.Elapsed > Timeout)
+            if (InactivityStopwatch.IsTimedOut(Timeout))
             {
                 ExitRequested = true;
                 return;
@@ -77,15 +78,15 @@ internal sealed partial class CompilerServer
         }
     }
 
-    // A client that disconnects before its request is complete, or that sends an invalid length, is disconnected, and the pipe is reconnected in the next loop.
+    // A client that disconnects before the header of its request is complete, or that sends an invalid length, is disconnected, and the pipe is reconnected in the next loop.
     private void ReadPipe(ClientPipe pipe, Queue<RequestBuffer> requestQueue)
     {
         try
         {
-            if (pipe.TryReadFrame(out byte[]? Frame))
+            if (pipe.TryReadHeader(out BufferBlock? Header, out int DataLength))
             {
-                Debug.Assert(Frame is not null);
-                requestQueue.Enqueue(new RequestBuffer(pipe, DataExchange.ToBufferBlock(Frame)));
+                Debug.Assert(Header is not null);
+                requestQueue.Enqueue(new RequestBuffer(pipe, Header, DataLength));
             }
         }
         catch (Exception args) when (args is not OutOfMemoryException)
@@ -102,7 +103,7 @@ internal sealed partial class CompilerServer
     {
         while (requestQueue.TryDequeue(out RequestBuffer? Request))
         {
-            long CompilationId = Request.Block.CompilationId;
+            long CompilationId = Request.Header.CompilationId;
 
             if (RequestTable.TryRemove(CompilationId, out RequestBuffer? ReplacedRequest))
                 OwnerTable[ReplacedRequest.Pipe.Name] = PipeOwner.None;

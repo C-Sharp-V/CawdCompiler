@@ -58,6 +58,55 @@ internal sealed partial class CompilerServer
         return VerifyTask.GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// Reads the data of a request. The buffer grows as the data arrives, so that a corrupted length doesn't cause a large allocation.
+    /// </summary>
+    /// <param name="pipe">The client pipe.</param>
+    /// <param name="dataLength">The length of the data, as given in the header of the request.</param>
+    /// <returns>The data, exactly <paramref name="dataLength"/> bytes.</returns>
+    /// <exception cref="EndOfStreamException">The client disconnected before the data was complete.</exception>
+    /// <exception cref="OperationCanceledException">No data arrived for the transfer timeout.</exception>
+    /// <exception cref="IOException">The pipe cannot be read.</exception>
+    internal byte[] ReadData(Stream pipe, int dataLength)
+    {
+        byte[] Data = new byte[Math.Min(dataLength, Constants.PipeSize)];
+        int Offset = 0;
+
+        while (Offset < dataLength)
+        {
+            if (Offset == Data.Length)
+                Array.Resize(ref Data, (int)Math.Min(Data.Length * 2L, dataLength));
+
+            Offset += ReadPart(pipe, Data.AsMemory(Offset));
+        }
+
+        return Data;
+    }
+
+    /// <summary>
+    /// Writes the <see cref="Notification.Ready"/> notification followed by the frame of the result. The notification and the beginning of the frame are written at once, up to <see cref="Constants.PipeSize"/> bytes in all, so that a client that polls the pipe doesn't read the notification before the frame is available, and so that the first write fits in the buffer of the pipe. The rest of a frame larger than the pipe is written as the client reads it, in parts of at most <see cref="Constants.PipeSize"/> bytes.
+    /// </summary>
+    /// <param name="pipe">The client pipe.</param>
+    /// <param name="frame">The frame of the result.</param>
+    /// <exception cref="OperationCanceledException">The client didn't read a part of the result for the transfer timeout.</exception>
+    /// <exception cref="IOException">The pipe cannot be written.</exception>
+    internal void WriteResult(Stream pipe, byte[] frame)
+    {
+        byte[] ReadyBytes = DataExchange.GetNotificationBytes(Notification.Ready);
+        int FirstLength = Math.Min(frame.Length, Constants.PipeSize - ReadyBytes.Length);
+        byte[] FirstPart = [.. ReadyBytes, .. frame.AsSpan(0, FirstLength)];
+
+        WritePart(pipe, FirstPart);
+        int Offset = FirstLength;
+
+        while (Offset < frame.Length)
+        {
+            int Length = Math.Min(Constants.PipeSize, frame.Length - Offset);
+            WritePart(pipe, frame.AsMemory(Offset, Length));
+            Offset += Length;
+        }
+    }
+
     // An exception is discarded, after the pipe held, if any, is disconnected.
     private void RunCompilationThread()
     {
@@ -114,26 +163,28 @@ internal sealed partial class CompilerServer
     private void HandleRequest(RequestBuffer request)
     {
         Stream Pipe = request.Pipe.Stream;
-        BufferBlock Block = request.Block;
+        BufferBlock Header = request.Header;
 
-        if (!Block.IsSupported)
+        if (!Header.IsSupported)
         {
+            // The data is read first, so that a client still writing a large request can finish and read the notification.
+            DiscardData(Pipe, request.DataLength);
             WriteNotification(Pipe, Notification.Rejected);
             WaitForClientDisconnect(Pipe);
             ReleasePipe(request.Pipe);
         }
         else
         {
+            BufferBlock Block = Header with { Data = ReadData(Pipe, request.DataLength) };
             WriteNotification(Pipe, Notification.Received);
-            ThreadBusy = true;
 
             VerificationResult Result = TryDeserialize(Block, out CodeBase? CodeBase, out VerificationResult InvalidResult)
                 ? RunVerification(Pipe, Block.CompilationId, CodeBase)
                 : InvalidResult;
-            byte[] Frame = DataExchange.GetVerificationResultBytes(Result, truncate: true);
 
-            // A single write, so that a client that polls the pipe doesn't read the notification before the frame is available.
-            Pipe.Write([.. DataExchange.GetNotificationBytes(Notification.Ready), .. Frame]);
+            // A client of version 1.0 cannot read a frame larger than the pipe.
+            byte[] Frame = DataExchange.GetVerificationResultBytes(Result, truncate: Block.MinorVersion == 0);
+            WriteResult(Pipe, Frame);
             WaitForClientDisconnect(Pipe);
 
             // The summary triggers the analyzer to present the result, so it is written only after the analyzer has read it.
@@ -142,6 +193,37 @@ internal sealed partial class CompilerServer
 
             ReleasePipe(request.Pipe);
         }
+    }
+
+    private void DiscardData(Stream pipe, int dataLength)
+    {
+        byte[] Buffer = new byte[Constants.PipeSize];
+        int Remaining = dataLength;
+
+        while (Remaining > 0)
+            Remaining -= ReadPart(pipe, Buffer.AsMemory(0, Math.Min(Remaining, Buffer.Length)));
+    }
+
+    // A client that stops sending, or that disconnects, before the data is complete was interrupted. The exception is handled by the loop of the compilation thread, which releases the pipe.
+    private int ReadPart(Stream pipe, Memory<byte> buffer)
+    {
+        using CancellationTokenSource TimeoutSource = new(platform.TransferTimeout);
+        int Count = pipe.ReadAsync(buffer, TimeoutSource.Token).AsTask().GetAwaiter().GetResult();
+
+        // Stryker disable once String : The exception is discarded by the loop of the compilation thread, so its message is never seen.
+        if (Count == 0)
+            throw new EndOfStreamException("The client disconnected before the request was complete.");
+
+        ThreadBusy = true;
+        return Count;
+    }
+
+    // A client that doesn't read was interrupted. The exception is handled by the loop of the compilation thread, which releases the pipe.
+    private void WritePart(Stream pipe, ReadOnlyMemory<byte> part)
+    {
+        using CancellationTokenSource TimeoutSource = new(platform.TransferTimeout);
+        pipe.WriteAsync(part, TimeoutSource.Token).AsTask().GetAwaiter().GetResult();
+        ThreadBusy = true;
     }
 
     private static bool TryDeserialize(BufferBlock block, [NotNullWhen(true)] out CodeBase? codeBase, out VerificationResult invalidResult)

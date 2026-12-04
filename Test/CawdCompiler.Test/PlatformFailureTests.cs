@@ -10,6 +10,7 @@ using CSharpV.Cawd.Interface;
 using NUnit.Framework;
 
 [TestFixture]
+[Parallelizable(ParallelScope.Children)]
 internal sealed class PlatformFailureTests
 {
     // The first thread starts, the second can't: the started thread is stopped before the compiler exits.

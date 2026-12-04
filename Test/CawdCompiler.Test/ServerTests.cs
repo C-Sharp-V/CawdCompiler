@@ -11,8 +11,19 @@ using CSharpV.Cawd.Interface;
 using NUnit.Framework;
 
 [TestFixture]
+[Parallelizable(ParallelScope.Children)]
 internal sealed class ServerTests
 {
+    // The transfer timeout is shortened, so that the tests of an interrupted transfer don't wait for the default timeout.
+    private static readonly ServerPlatform ShortTransferPlatform = ServerPlatform.Default with { TransferTimeout = TimeSpan.FromSeconds(1) };
+
+    // The delay between the parts of a slow transfer: much shorter than the inactivity timeout of the server host, but repeated over a longer time.
+    private static readonly TimeSpan SlowTransferDelay = TimeSpan.FromMilliseconds(500);
+
+    [Test]
+    public void TestDefaultTransferTimeout()
+        => Assert.That(ServerPlatform.Default.TransferTimeout, Is.EqualTo(TimeSpan.FromSeconds(Constants.TransferTimeout)));
+
     [Test]
     public void TestVerified()
     {
@@ -130,15 +141,28 @@ internal sealed class ServerTests
         Assert.That(IsVerifyCalled, Is.False);
     }
 
+    // A client of version 1.0 cannot read a frame larger than the pipe.
     [Test]
-    public void TestTruncatedResult()
+    public void TestTruncatedResultForVersion10()
     {
-        VerificationResult LargeResult = VerificationResult.Empty with
-        {
-            CompilationId = Sample.CompilationId,
-            Status = VerificationStatus.Failed,
-            Message = new string('x', Constants.PipeSize),
-        };
+        VerificationResult LargeResult = CreateLargeResult(Sample.CompilationId);
+        using ServerHost Host = new((id, codeBase, heartbeat, token) => LargeResult);
+        using TestClient Client = Host.Connect();
+
+        Client.Send(Sample.CreateRequest(BufferBlock.Default with { MinorVersion = 0, CompilationId = Sample.CompilationId, Data = Serializer.SerializeCodeBase(Sample.CodeBase) }));
+        _ = Client.ReadUntilReady();
+        VerificationResult Result = Client.ReadResult();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Result.CompilationId, Is.EqualTo(Sample.CompilationId));
+        Assert.That(Result.Status, Is.EqualTo(VerificationStatus.Failed));
+        Assert.That(Result.IsTruncated, Is.True);
+    }
+
+    [Test]
+    public void TestLargeResult()
+    {
+        VerificationResult LargeResult = CreateLargeResult(Sample.CompilationId);
         using ServerHost Host = new((id, codeBase, heartbeat, token) => LargeResult);
         using TestClient Client = Host.Connect();
 
@@ -147,9 +171,246 @@ internal sealed class ServerTests
         VerificationResult Result = Client.ReadResult();
 
         using IDisposable Scope = Assert.EnterMultipleScope();
-        Assert.That(Result.CompilationId, Is.EqualTo(Sample.CompilationId));
-        Assert.That(Result.Status, Is.EqualTo(VerificationStatus.Failed));
-        Assert.That(Result.IsTruncated, Is.True);
+        Assert.That(Result, Is.EqualTo(LargeResult));
+        Assert.That(Result.IsTruncated, Is.False);
+    }
+
+    [Test]
+    public void TestLargeRequest()
+    {
+        CodeBase LargeCodeBase = CreateLargeCodeBase();
+        CodeBase? ReceivedCodeBase = null;
+        using ServerHost Host = new((id, codeBase, heartbeat, token) =>
+        {
+            ReceivedCodeBase = codeBase;
+            return Sample.Verified(id);
+        });
+        using TestClient Client = Host.Connect();
+
+        Client.Send(Sample.CreateRequest(Sample.CompilationId, LargeCodeBase));
+        Notification Received = Client.ReadNotification();
+        _ = Client.ReadUntilReady();
+        VerificationResult Result = Client.ReadResult();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Received, Is.EqualTo(Notification.Received));
+        Assert.That(Result, Is.EqualTo(Sample.Verified(Sample.CompilationId)));
+        Assert.That(ReceivedCodeBase, Is.EqualTo(LargeCodeBase));
+    }
+
+    // The client finishes writing only once the compiler has read the data, then it reads the notification.
+    [Test]
+    public void TestRejectedLargeRequest()
+    {
+        using ServerHost Host = new((id, codeBase, heartbeat, token) => Sample.Verified(id));
+        using TestClient Client = Host.Connect();
+
+        Client.Send(Sample.CreateRequest(BufferBlock.Default with { MajorVersion = 2, CompilationId = Sample.CompilationId, Data = new byte[Constants.PipeSize * 3] }));
+        Notification Rejected = Client.ReadNotification();
+
+        Assert.That(Rejected, Is.EqualTo(Notification.Rejected));
+    }
+
+    [Test]
+    public void TestRejectedClientStopsSending()
+    {
+        byte[] Request = Sample.CreateRequest(BufferBlock.Default with { MajorVersion = 2, CompilationId = Sample.CompilationId, Data = new byte[100] });
+        using ServerHost Host = new((id, codeBase, heartbeat, token) => Sample.Verified(id), platform: ShortTransferPlatform);
+        using TestClient Client = Host.Connect();
+
+        Client.Send(Request[..^1]);
+        Stopwatch Elapsed = Stopwatch.StartNew();
+        bool IsClosed = Client.IsClosedByCompiler();
+        TimeSpan WaitTime = Elapsed.Elapsed;
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(IsClosed, Is.True);
+        Assert.That(WaitTime, Is.GreaterThan(ShortTransferPlatform.TransferTimeout / 2));
+    }
+
+    // The client stays connected without sending the rest of the data: the compiler gives up after the transfer timeout, and serves the next client.
+    [Test]
+    public void TestClientStopsSendingData()
+    {
+        bool IsVerifyCalled = false;
+        byte[] Request = Sample.CreateRequest(Sample.CompilationId, CreateLargeCodeBase());
+        using ServerHost Host = new(
+            (id, codeBase, heartbeat, token) =>
+            {
+                IsVerifyCalled |= id == Sample.CompilationId;
+                return Sample.Verified(id);
+            },
+            platform: ShortTransferPlatform);
+        VerificationResult Result;
+        bool IsClosed;
+        TimeSpan WaitTime;
+
+        using (TestClient Client = Host.Connect())
+        {
+            Client.Send(Request.AsSpan(0, Constants.PipeSize).ToArray());
+            Stopwatch Elapsed = Stopwatch.StartNew();
+            IsClosed = Client.IsClosedByCompiler();
+            WaitTime = Elapsed.Elapsed;
+        }
+
+        using (TestClient NextClient = Host.Connect())
+        {
+            NextClient.Send(Sample.CreateRequest(Sample.CompilationId + 1, Sample.CodeBase));
+            _ = NextClient.ReadUntilReady();
+            Result = NextClient.ReadResult();
+        }
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(IsClosed, Is.True);
+        Assert.That(WaitTime, Is.GreaterThan(ShortTransferPlatform.TransferTimeout / 2));
+        Assert.That(IsVerifyCalled, Is.False);
+        Assert.That(Result, Is.EqualTo(Sample.Verified(Sample.CompilationId + 1)));
+    }
+
+    // The data arrives slowly, over more than the inactivity timeout: receiving it is activity, so a request sent afterwards is still read.
+    [Test]
+    public void TestSlowRequestDelaysExit()
+    {
+        const long SlowId = 1;
+        const long LateId = 2;
+        const int PartCount = 8;
+
+        byte[] Request = Sample.CreateRequest(SlowId, Sample.CodeBase);
+        int PartSize = (Request.Length - Constants.RequestHeaderSize + PartCount - 1) / PartCount;
+        using ServerHost Host = new((id, codeBase, heartbeat, token) => Sample.Verified(id), pipeCount: 2, threadCount: 1);
+        using TestClient LateClient = Host.Connect(1);
+        VerificationResult SlowResult;
+
+        using (TestClient SlowClient = Host.Connect(0))
+        {
+            SlowClient.Send(Request[..Constants.RequestHeaderSize]);
+
+            for (int Offset = Constants.RequestHeaderSize; Offset < Request.Length; Offset += PartSize)
+            {
+                Thread.Sleep(SlowTransferDelay);
+                SlowClient.Send(Request[Offset..Math.Min(Offset + PartSize, Request.Length)]);
+            }
+
+            _ = SlowClient.ReadUntilReady();
+            SlowResult = SlowClient.ReadResult();
+        }
+
+        LateClient.Send(Sample.CreateRequest(LateId, Sample.CodeBase));
+        Notification LateReceived = LateClient.ReadNotification();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(SlowResult, Is.EqualTo(Sample.Verified(SlowId)));
+        Assert.That(LateReceived, Is.EqualTo(Notification.Received));
+    }
+
+    // The client reads a result larger than the pipe slowly, over more than the inactivity timeout: sending it is activity, so a request sent afterwards is still read.
+    [Test]
+    public void TestSlowResultReaderDelaysExit()
+    {
+        const long SlowId = 1;
+        const long LateId = 2;
+
+        VerificationResult LargeResult = CreateLargeResult(SlowId);
+        int Remaining = DataExchange.GetNotificationBytes(Notification.Ready).Length + DataExchange.GetVerificationResultBytes(LargeResult, truncate: false).Length;
+        using ServerHost Host = new((id, codeBase, heartbeat, token) => id == SlowId ? LargeResult : Sample.Verified(id), pipeCount: 2, threadCount: 1);
+        using TestClient LateClient = Host.Connect(1);
+        Notification SlowReceived;
+
+        using (TestClient SlowClient = Host.Connect(0))
+        {
+            SlowClient.Send(Sample.CreateRequest(SlowId, Sample.CodeBase));
+            SlowReceived = SlowClient.ReadNotification();
+
+            while (Remaining > 0)
+            {
+                Thread.Sleep(SlowTransferDelay * 2);
+                byte[] Bytes = SlowClient.ReadOnce();
+
+                if (Bytes.Length == 0)
+                    break;
+
+                Remaining -= Bytes.Length;
+            }
+        }
+
+        LateClient.Send(Sample.CreateRequest(LateId, Sample.CodeBase));
+        Notification LateReceived = LateClient.ReadNotification();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(SlowReceived, Is.EqualTo(Notification.Received));
+        Assert.That(Remaining, Is.Zero);
+        Assert.That(LateReceived, Is.EqualTo(Notification.Received));
+    }
+
+    // A length between one and two pipe sizes makes the buffer grow once: it grows to the exact length, and the bytes that follow the data are not read.
+    [Test]
+    public void TestReadDataExactLength()
+    {
+        byte[] Data = new byte[Constants.PipeSize * 3 / 2];
+
+        for (int i = 0; i < Data.Length; i++)
+            Data[i] = (byte)(i % 251);
+
+        using MemoryStream Stream = new([.. Data, 1, 2, 3]);
+        CompilerServer Server = new(new CompilerSettings(), (id, codeBase, heartbeat, token) => Sample.Verified(id), ServerPlatform.Default);
+
+        byte[] Read = Server.ReadData(Stream, Data.Length);
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Read, Is.EqualTo(Data));
+        Assert.That(Stream.Position, Is.EqualTo(Data.Length));
+    }
+
+    // The first write, the notification with the beginning of the frame, fills the buffer of the pipe exactly. The rest is written in parts of the size of the pipe.
+    [Test]
+    public void TestWriteResultParts()
+    {
+        const int LastLength = 14;
+
+        int[] ExpectedLengthList = [Constants.PipeSize, Constants.PipeSize, LastLength];
+        byte[] Frame = new byte[(Constants.PipeSize * 2) + 10];
+
+        for (int i = 0; i < Frame.Length; i++)
+            Frame[i] = (byte)(i % 251);
+
+        byte[] ExpectedBytes = [.. DataExchange.GetNotificationBytes(Notification.Ready), .. Frame];
+        using PartRecordingStream Stream = new();
+        CompilerServer Server = new(new CompilerSettings(), (id, codeBase, heartbeat, token) => Sample.Verified(id), ServerPlatform.Default);
+
+        Server.WriteResult(Stream, Frame);
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Stream.WriteLengthList, Is.EqualTo(ExpectedLengthList));
+        Assert.That(Stream.ToArray(), Is.EqualTo(ExpectedBytes));
+    }
+
+    // The first client doesn't read its result, which doesn't fit in the pipe: the only compilation thread gives up after the transfer timeout, and serves the second client.
+    [Test]
+    public void TestClientDoesNotReadResult()
+    {
+        const long IdleId = 1;
+        const long NextId = 2;
+
+        using ServerHost Host = new(
+            (id, codeBase, heartbeat, token) => id == IdleId ? CreateLargeResult(id) : Sample.Verified(id),
+            pipeCount: 2,
+            threadCount: 1,
+            platform: ShortTransferPlatform);
+        using TestClient IdleClient = Host.Connect(0);
+        using TestClient NextClient = Host.Connect(1);
+
+        IdleClient.Send(Sample.CreateRequest(IdleId, Sample.CodeBase));
+        Notification Received = IdleClient.ReadNotification();
+        Stopwatch Elapsed = Stopwatch.StartNew();
+        NextClient.Send(Sample.CreateRequest(NextId, Sample.CodeBase));
+        _ = NextClient.ReadUntilReady();
+        TimeSpan WaitTime = Elapsed.Elapsed;
+        VerificationResult Result = NextClient.ReadResult();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Received, Is.EqualTo(Notification.Received));
+        Assert.That(WaitTime, Is.GreaterThan(ShortTransferPlatform.TransferTimeout / 2));
+        Assert.That(Result, Is.EqualTo(Sample.Verified(NextId)));
     }
 
     // The client is already reading when the result is sent: with two writes, this read would return the notification alone.
@@ -942,6 +1203,22 @@ internal sealed class ServerTests
         Assert.That(IsRemoved, Is.True);
         Assert.That(Result, Is.EqualTo(Sample.Verified(Sample.CompilationId)));
     }
+
+    // A result whose frame is several times larger than the pipe.
+    private static VerificationResult CreateLargeResult(long compilationId)
+        => VerificationResult.Empty with
+        {
+            CompilationId = compilationId,
+            Status = VerificationStatus.Failed,
+            Message = new string('x', Constants.PipeSize * 3),
+        };
+
+    // A code base whose request is several times larger than the pipe.
+    private static CodeBase CreateLargeCodeBase()
+        => Sample.CodeBase with
+        {
+            Projects = [ProjectData.Empty with { AssemblyName = "Test", SourceFiles = [SourceFile.Empty with { FilePath = "Large.cs", Text = new string('x', Constants.PipeSize * 3) }] }],
+        };
 
     // The summary is written after the result, so the file can appear a little after the client has read it.
     private static bool TryReadSummary(string path, out long compilationId, out DateTime timestamp)
