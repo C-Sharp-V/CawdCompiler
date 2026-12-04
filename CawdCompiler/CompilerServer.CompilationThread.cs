@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpV.Cawd.Interface;
+using CSharpV.StrykerTools;
 
 /// <content>
 /// Contains the loop of the compilation threads.
@@ -62,8 +63,8 @@ internal sealed partial class CompilerServer
     {
         while (true)
         {
-            // Stryker disable once Statement : Without the delay the thread only spins, with the same behavior.
-            Thread.Sleep(LoopDelay);
+            TimeSpan SleepDuration = LoopDelay.Sleep();
+            Debug.Assert(SleepDuration == LoopDelay, "The thread sleeps for the provided duration.");
 
             if (ExitRequested)
                 return;

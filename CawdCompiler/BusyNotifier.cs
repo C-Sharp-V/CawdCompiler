@@ -6,6 +6,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpV.Cawd.Interface;
+using CSharpV.StrykerTools;
 
 /// <summary>
 /// Records the activity that the engine reports during a verification, and sends <see cref="Notification.Busy"/> notifications to the client accordingly.
@@ -52,15 +53,13 @@ internal sealed class BusyNotifier(Stream stream)
 
         // The flag is consumed last, so that a heartbeat recorded before the interval has elapsed is kept for the next call.
         if (HasFailed ||
-
-            // Stryker disable once Equality : < and <= differ only when the elapsed time equals the interval to the tick, which no test can arrange.
-            Stopwatch.GetElapsedTime(LastNotification) < Interval ||
+            !NotificationStopwatch.IsTimedOut(Interval) ||
             Interlocked.Exchange(ref HasBeatFlag, 0) == 0)
         {
             return false;
         }
 
-        LastNotification = Stopwatch.GetTimestamp();
+        NotificationStopwatch.Restart();
         PendingWrite = stream.WriteAsync(BusyBytes).AsTask();
         return true;
     }
@@ -92,7 +91,7 @@ internal sealed class BusyNotifier(Stream stream)
     }
 
     private static readonly byte[] BusyBytes = DataExchange.GetNotificationBytes(Notification.Busy);
+    private readonly Stopwatch NotificationStopwatch = Stopwatch.StartNew();
     private int HasBeatFlag;
-    private long LastNotification = Stopwatch.GetTimestamp();
     private Task? PendingWrite;
 }

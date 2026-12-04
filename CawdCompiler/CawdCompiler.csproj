@@ -16,7 +16,7 @@
         <Product />
         <Title>C#V CAWD Compiler</Title>
         <Description>The C#V Contract Analysis With Dafny Compiler.</Description>
-        <Copyright>Copyright © 2026 David Le Bansais</Copyright>
+        <Copyright>Copyright © 2026 C-Sharp-V</Copyright>
         <AssemblyVersion>1.0.4.5</AssemblyVersion>
         <FileVersion>1.0.4.5</FileVersion>
         <RepositoryUrl>https://github.com/C-Sharp-V/CawdCompiler</RepositoryUrl>
@@ -95,6 +95,7 @@
         <PackageReference Include="C-Sharp-V.CawdEngine" Version="1.0.3" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdInterface-Debug" Version="1.0.0" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdInterface" Version="1.0.0" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
+        <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.2.0" />
     </ItemGroup>
 
 </Project>
