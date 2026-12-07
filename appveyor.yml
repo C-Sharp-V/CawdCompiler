@@ -1,0 +1,164 @@
+# version format
+version: v{build}
+
+branches:
+  only:
+    - master
+    - deployment
+
+# Do not build on tags
+skip_tags: true
+
+# Skipping commits with particular message or from specific user
+skip_commits:
+  message: "*[skip ci]*"
+
+image: Visual Studio 2026
+
+# scripts that are called at very beginning, before repo cloning
+init:
+  - git config --global core.autocrlf true
+
+environment:
+  codecov_uploader_version: 0.8.0
+  report_generator_version: 5.6.1
+  stryker_version: 4.16.0
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  CUSTOM_PACKAGER_OPTIONS: "[]"           # Override in settings -> Environment -> Environment variables
+  PACKAGE_PREFIX: C-Sharp-V
+  # GitHub token, the same as the release deployments below, used to start the nuget.org publishing workflow.
+  GITHUB_DEPLOY_TOKEN:
+    secure: njjp0GRbeBE1fyu4pSLWjSUBpLDHcEznQ8Y/Vp42cZTSbm/zhNIVEIUzJStXjnTYWxXzkDkUAbK3TjjzZ1P3MdW9BD2PDj6M9AvugsTCBC4i6dymLxFER5l970AKyPqI
+
+matrix:
+# set this flag to immediately finish build once one of the jobs fails.
+  fast_finish: true
+
+before_build:
+  - nuget restore %APPVEYOR_PROJECT_NAME%.slnx
+  - nuget install dlebansais.Packager -DependencyVersion Highest -OutputDirectory packages
+  - nuget install CodecovUploader -Version %codecov_uploader_version% -OutputDirectory packages
+  - nuget install ReportGenerator -Version %report_generator_version% -OutputDirectory packages
+  - dotnet tool install -g dotnet-stryker --version %stryker_version%
+  - dotnet restore
+
+configuration:
+  - Release
+  - Debug
+
+build:
+  project: $(APPVEYOR_PROJECT_NAME).slnx
+
+after_build:
+  - ps: |
+      $folder = Get-ChildItem -Path packages/dlebansais.Packager.* -Name | Out-String    # Get the installation folder (we don't know the actual version)
+      $firstline = ($folder -split '\r\n')[0]                                            # Get rid of carriage-return
+      $fullpath = ".\packages\$firstline\tools\net10.0-windows7.0\Packager.exe"          # Build full path
+      $options = $env:CUSTOM_PACKAGER_OPTIONS | ConvertFrom-Json                         # Get options as JSON array
+      if ($env:CONFIGURATION -eq 'Release') {
+        & $fullpath $options --prefix=$env:PACKAGE_PREFIX                                # Execute the packager: the output is nuget\%PACKAGE_PREFIX%.%APPVEYOR_PROJECT_NAME%.nuspec
+        if ($LastExitCode -lt 0) { exit 1 }
+        nuget pack "nuget\$env:PACKAGE_PREFIX.$env:APPVEYOR_PROJECT_NAME.nuspec"
+      } else {
+        & $fullpath $options --prefix=$env:PACKAGE_PREFIX --debug                        # Execute the packager: the output is nuget-debug\%PACKAGE_PREFIX%.%APPVEYOR_PROJECT_NAME%-Debug.nuspec
+        if ($LastExitCode -lt 0) { exit 1 }
+        nuget pack "nuget-debug\$env:PACKAGE_PREFIX.$env:APPVEYOR_PROJECT_NAME-Debug.nuspec"
+      }
+      $xml = [xml](Get-Content .\$env:APPVEYOR_PROJECT_NAME\$env:APPVEYOR_PROJECT_NAME.csproj)
+      $version=$xml.Project.PropertyGroup.Version
+      set version_tag v$version
+      $version_tag=$version_tag.Trim()
+      $env:VERSION_TAG=$version_tag
+  - echo Version is "%VERSION_TAG%"
+
+before_test:
+  - |-
+    printf "@echo ************************************************************** Starting Tests..\n" > run-tests.bat
+    printf "dotnet test -c %CONFIGURATION% --output Detailed --results-directory . --coverage --coverage-output-format cobertura --coverage-output Coverage-%APPVEYOR_PROJECT_NAME%.xml\n" >> run-tests.bat
+  - |-
+    printf ".\packages\CodecovUploader.%codecov_uploader_version%\Tools\Codecov.exe -f ""Coverage-%APPVEYOR_PROJECT_NAME%.xml""\n" > after-test.bat
+    printf ".\packages\ReportGenerator.%report_generator_version%\Tools\Net8.0\ReportGenerator.exe ""-reports:Coverage-%APPVEYOR_PROJECT_NAME%.xml"" -targetdir:.\CoverageReports ""-assemblyfilters:+%APPVEYOR_PROJECT_NAME%"" ""-filefilters:-*.g.cs;-*C-Sharp-V.StrykerTools*"" -reporttypes:textsummary || exit /b 1\n" >> after-test.bat
+    printf "powershell $ErrorActionPreference = 'Stop'; $opencover_summary = Get-Content .\CoverageReports\Summary.txt -Raw ; Write-Output $opencover_summary ; $pattern = 'Branch coverage' + [char]0x003A + ' 100' + [char]0x0025 ; if ($opencover_summary -NotMatch $pattern) { exit -1 } || exit /b 1\n" >> after-test.bat
+
+test_script:
+  - if '%APPVEYOR_REPO_BRANCH%' == 'master' call run-tests.bat
+
+after_test:
+  - if '%APPVEYOR_REPO_BRANCH%' == 'master' call after-test.bat
+
+artifacts:
+  - path: $(PACKAGE_PREFIX).$(APPVEYOR_PROJECT_NAME)-Debug.*.nupkg
+    name: $(APPVEYOR_PROJECT_NAME)-Package-Debug
+  - path: $(PACKAGE_PREFIX).$(APPVEYOR_PROJECT_NAME).*.nupkg
+    name: $(APPVEYOR_PROJECT_NAME)-Package-Release
+
+deploy:
+  - provider: GitHub
+    release: $(VERSION_TAG)
+    description: 'Automatic deployment'
+    auth_token:
+      secure: wGFKd2yoaaq7+B6Evl2OZeePPHUzTDlYnDf7DCH26mJZc/nrYGjQ5XGiTZfTWmvW
+    artifact: $(APPVEYOR_PROJECT_NAME)-Package-Release
+    draft: false
+    prerelease: false
+    force_update: true
+    on:
+      branch: deployment
+      configuration: Release
+  - provider: GitHub
+    release: $(VERSION_TAG)
+    description: 'Automatic deployment'
+    auth_token:
+      secure: wGFKd2yoaaq7+B6Evl2OZeePPHUzTDlYnDf7DCH26mJZc/nrYGjQ5XGiTZfTWmvW
+    artifact: $(APPVEYOR_PROJECT_NAME)-Package-Debug
+    draft: false
+    prerelease: false
+    force_update: true
+    on:
+      branch: deployment
+      configuration: Debug
+  - provider: NuGet
+    server: https://nuget.pkg.github.com/C-Sharp-V/index.json
+    symbol_server: https://nuget.pkg.github.com/C-Sharp-V/index.json
+    artifact: $(APPVEYOR_PROJECT_NAME)-Package-Debug
+    username: C-Sharp-V
+    api_key:
+      secure: 7DLdeObgZf+PG3CwBCFWr2UvW6IFBF4Lwa0SUxFeQbkWr6DJSwNPFDwuKXgX8Wfy
+    on:
+      branch: deployment
+      configuration: Debug
+  - provider: NuGet
+    server: https://nuget.pkg.github.com/C-Sharp-V/index.json
+    artifact: $(APPVEYOR_PROJECT_NAME)-Package-Release
+    skip_symbols: true
+    username: C-Sharp-V
+    api_key:
+      secure: 7DLdeObgZf+PG3CwBCFWr2UvW6IFBF4Lwa0SUxFeQbkWr6DJSwNPFDwuKXgX8Wfy
+    on:
+      branch: deployment
+      configuration: Release
+
+# nuget.org only accepts Trusted Publishing from GitHub Actions: the Windows Release job of a deployment build starts
+# the publish-nuget.yml workflow, which waits until this whole build has succeeded, then pushes the packages attached
+# to the GitHub release.
+on_success:
+  - ps: |
+      if ($env:APPVEYOR_REPO_BRANCH -eq 'deployment' -and $env:CONFIGURATION -eq 'Release') {
+        $body = @{
+          event_type = 'appveyor-deployment'
+          client_payload = @{
+            tag = $env:VERSION_TAG
+            appveyor_account = $env:APPVEYOR_ACCOUNT_NAME
+            appveyor_project = $env:APPVEYOR_PROJECT_SLUG
+            appveyor_build = $env:APPVEYOR_BUILD_VERSION
+            package_prefix = $env:PACKAGE_PREFIX
+          }
+        } | ConvertTo-Json
+        $headers = @{
+          Authorization = "Bearer $env:GITHUB_DEPLOY_TOKEN"
+          Accept = 'application/vnd.github+json'
+          'X-GitHub-Api-Version' = '2022-11-28'
+        }
+        Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:APPVEYOR_REPO_NAME/dispatches" -Headers $headers -Body $body -ContentType 'application/json'
+        Write-Host "Started nuget.org publishing of $env:VERSION_TAG."
+      }
