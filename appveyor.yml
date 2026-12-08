@@ -24,7 +24,6 @@ environment:
   report_generator_version: 5.6.1
   stryker_version: 4.16.0
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  CUSTOM_PACKAGER_OPTIONS: "[]"           # Override in settings -> Environment -> Environment variables
   PACKAGE_PREFIX: C-Sharp-V
   # GitHub token, the same as the release deployments below, used to start the nuget.org publishing workflow.
   GITHUB_DEPLOY_TOKEN:
@@ -36,7 +35,6 @@ matrix:
 
 before_build:
   - nuget restore %APPVEYOR_PROJECT_NAME%.slnx
-  - nuget install dlebansais.Packager -DependencyVersion Highest -OutputDirectory packages
   - nuget install CodecovUploader -Version %codecov_uploader_version% -OutputDirectory packages
   - nuget install ReportGenerator -Version %report_generator_version% -OutputDirectory packages
   - dotnet tool install -g dotnet-stryker --version %stryker_version%
@@ -51,19 +49,10 @@ build:
 
 after_build:
   - ps: |
-      $folder = Get-ChildItem -Path packages/dlebansais.Packager.* -Name | Out-String    # Get the installation folder (we don't know the actual version)
-      $firstline = ($folder -split '\r\n')[0]                                            # Get rid of carriage-return
-      $fullpath = ".\packages\$firstline\tools\net10.0-windows7.0\Packager.exe"          # Build full path
-      $options = $env:CUSTOM_PACKAGER_OPTIONS | ConvertFrom-Json                         # Get options as JSON array
-      if ($env:CONFIGURATION -eq 'Release') {
-        & $fullpath $options --prefix=$env:PACKAGE_PREFIX                                # Execute the packager: the output is nuget\%PACKAGE_PREFIX%.%APPVEYOR_PROJECT_NAME%.nuspec
-        if ($LastExitCode -lt 0) { exit 1 }
-        nuget pack "nuget\$env:PACKAGE_PREFIX.$env:APPVEYOR_PROJECT_NAME.nuspec"
-      } else {
-        & $fullpath $options --prefix=$env:PACKAGE_PREFIX --debug                        # Execute the packager: the output is nuget-debug\%PACKAGE_PREFIX%.%APPVEYOR_PROJECT_NAME%-Debug.nuspec
-        if ($LastExitCode -lt 0) { exit 1 }
-        nuget pack "nuget-debug\$env:PACKAGE_PREFIX.$env:APPVEYOR_PROJECT_NAME-Debug.nuspec"
-      }
+      # The compiler is a tool package: dotnet pack creates the main package and one package per runtime identifier, all
+      # in the current folder. The package ID, with -Debug in the Debug configuration, comes from the project file.
+      dotnet pack ".\$env:APPVEYOR_PROJECT_NAME\$env:APPVEYOR_PROJECT_NAME.csproj" -c $env:CONFIGURATION -p:Platform=x64 -o .
+      if ($LastExitCode -ne 0) { exit 1 }
       $xml = [xml](Get-Content .\$env:APPVEYOR_PROJECT_NAME\$env:APPVEYOR_PROJECT_NAME.csproj)
       $version=$xml.Project.PropertyGroup.Version
       set version_tag v$version
