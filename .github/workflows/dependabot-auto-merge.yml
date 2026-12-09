@@ -1,0 +1,22 @@
+# Turns on auto-merge for the pull requests of Dependabot. GitHub squashes and merges such a pull request once the
+# status checks required on master pass, which includes the AppVeyor build of the pull request.
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: write         # Merge the pull request.
+  pull-requests: write    # Turn on auto-merge.
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Turn on auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
