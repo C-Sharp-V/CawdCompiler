@@ -22,7 +22,6 @@ init:
 environment:
   codecov_uploader_version: 0.8.0
   report_generator_version: 5.6.1
-  stryker_version: 4.16.0
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   PACKAGE_PREFIX: C-Sharp-V
   # GitHub token, the same as the release deployments below, used to start the nuget.org publishing workflow.
@@ -37,7 +36,6 @@ before_build:
   - nuget restore %APPVEYOR_PROJECT_NAME%.slnx
   - nuget install CodecovUploader -Version %codecov_uploader_version% -OutputDirectory packages
   - nuget install ReportGenerator -Version %report_generator_version% -OutputDirectory packages
-  - dotnet tool install -g dotnet-stryker --version %stryker_version%
   - dotnet restore
 
 configuration:
