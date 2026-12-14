@@ -30,9 +30,9 @@ internal sealed class ClientPipeTests
     [Test]
     public void TestDisposeTwice()
     {
-        ClientPipe Pipe = new($"CawdCompilerTest-{Guid.NewGuid():N}", ClientPipe.CreateServer);
-        Pipe.Dispose();
+        using ClientPipe Pipe = new($"CawdCompilerTest-{Guid.NewGuid():N}", ClientPipe.CreateServer);
 
+        Assert.That(Pipe.Dispose, Throws.Nothing);
         Assert.That(Pipe.Dispose, Throws.Nothing);
     }
 
