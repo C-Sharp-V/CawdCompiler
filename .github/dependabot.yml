@@ -12,6 +12,12 @@ updates:
       nuget:
         patterns:
           - "*"
+    ignore:
+      # The Roslyn assemblies come from the C#V toolset, and their version must be that of the Roslyn that the engine references. Both are updated by hand,
+      # when CawdEngine moves to a new version of Roslyn (see #4).
+      - dependency-name: Microsoft.CodeAnalysis.CSharp
+      - dependency-name: Microsoft.CodeAnalysis.Common
+      - dependency-name: C-Sharp-V.Compilers.Toolset
 
   - package-ecosystem: github-actions
     directory: /

@@ -22,6 +22,13 @@
         <EnforceCodeStyleInBuild>True</EnforceCodeStyleInBuild>
     </PropertyGroup>
 
+    <!-- The C#V compiler, in the same version as in the project of the compiler. -->
+    <PropertyGroup>
+        <RoslynVersion>5.12.0</RoslynVersion>
+        <CSharpVToolsetVersion>$(RoslynVersion).5-dev</CSharpVToolsetVersion>
+        <CSharpVToolsetDirectory>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))c-sharp-v.compilers.toolset\$(CSharpVToolsetVersion)\tasks\netcore\bincore\</CSharpVToolsetDirectory>
+    </PropertyGroup>
+
     <ItemGroup>
         <None Include="..\..\.editorconfig" Link=".editorconfig" />
     </ItemGroup>
@@ -58,6 +65,15 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\CawdCompiler\CawdCompiler.csproj" />
+    </ItemGroup>
+
+    <!-- Without these references, the tests would run with the stock Roslyn assemblies that the engine references, instead of those of the compiler. -->
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="$(RoslynVersion)" ExcludeAssets="all" />
+        <PackageReference Include="Microsoft.CodeAnalysis.Common" Version="$(RoslynVersion)" ExcludeAssets="all" />
+        <PackageDownload Include="C-Sharp-V.Compilers.Toolset" Version="[$(CSharpVToolsetVersion)]" />
+        <Reference Include="Microsoft.CodeAnalysis" HintPath="$(CSharpVToolsetDirectory)Microsoft.CodeAnalysis.dll" />
+        <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(CSharpVToolsetDirectory)Microsoft.CodeAnalysis.CSharp.dll" />
     </ItemGroup>
 
 </Project>

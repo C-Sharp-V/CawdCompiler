@@ -10,15 +10,15 @@
 
         <AssemblyName>CawdCompiler</AssemblyName>
         <RootNamespace>CSharpV.Cawd.Compiler</RootNamespace>
-        <Version>1.1.2</Version>
+        <Version>1.1.3</Version>
         <Authors>David Le Bansais</Authors>
         <Company>C-Sharp-V</Company>
         <Product />
         <Title>C#V CAWD Compiler</Title>
         <Description>The C#V Contract Analysis With Dafny Compiler.</Description>
         <Copyright>Copyright © 2026 C-Sharp-V</Copyright>
-        <AssemblyVersion>1.1.2.8</AssemblyVersion>
-        <FileVersion>1.1.2.8</FileVersion>
+        <AssemblyVersion>1.1.3.9</AssemblyVersion>
+        <FileVersion>1.1.3.9</FileVersion>
         <RepositoryUrl>https://github.com/C-Sharp-V/CawdCompiler</RepositoryUrl>
         <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
 
@@ -51,6 +51,13 @@
     <PropertyGroup Condition="'$(Configuration)|$(Platform)'!='Debug|x64'">
         <PackageId>C-Sharp-V.CawdCompiler</PackageId>
         <DebugType>embedded</DebugType>
+    </PropertyGroup>
+
+    <!-- The C#V compiler, whose Roslyn assemblies replace the stock ones. Its version must be that of the Roslyn packages that the engine references. -->
+    <PropertyGroup>
+        <RoslynVersion>5.12.0</RoslynVersion>
+        <CSharpVToolsetVersion>$(RoslynVersion).5-dev</CSharpVToolsetVersion>
+        <CSharpVToolsetDirectory>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))c-sharp-v.compilers.toolset\$(CSharpVToolsetVersion)\tasks\netcore\bincore\</CSharpVToolsetDirectory>
     </PropertyGroup>
 
     <ItemGroup>
@@ -96,6 +103,15 @@
         <PackageReference Include="C-Sharp-V.CawdInterface-Debug" Version="1.1.1" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdInterface" Version="1.1.1" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.5.1" PrivateAssets="All" />
+    </ItemGroup>
+
+    <!-- The engine parses the code base with the Roslyn assemblies of the compiler: those of C#V are needed for the implies and old operators. The stock packages that the engine references are excluded. -->
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="$(RoslynVersion)" ExcludeAssets="all" />
+        <PackageReference Include="Microsoft.CodeAnalysis.Common" Version="$(RoslynVersion)" ExcludeAssets="all" />
+        <PackageDownload Include="C-Sharp-V.Compilers.Toolset" Version="[$(CSharpVToolsetVersion)]" />
+        <Reference Include="Microsoft.CodeAnalysis" HintPath="$(CSharpVToolsetDirectory)Microsoft.CodeAnalysis.dll" />
+        <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(CSharpVToolsetDirectory)Microsoft.CodeAnalysis.CSharp.dll" />
     </ItemGroup>
 
 </Project>

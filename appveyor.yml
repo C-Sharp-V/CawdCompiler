@@ -22,6 +22,7 @@ init:
 environment:
   codecov_uploader_version: 0.8.0
   report_generator_version: 5.6.1
+  dafny_version: 4.11.0
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   PACKAGE_PREFIX: C-Sharp-V
   # GitHub token, the same as the release deployments below, used to start the nuget.org publishing workflow.
@@ -59,6 +60,13 @@ after_build:
   - echo Version is "%VERSION_TAG%"
 
 before_test:
+  # The tests run Dafny, whose release includes the Z3 solver it looks for in its own z3\bin folder.
+  - ps: |
+      $dafnyZip = "dafny-$env:dafny_version-x64-windows-2022.zip"
+      Invoke-WebRequest -Uri "https://github.com/dafny-lang/dafny/releases/download/v$env:dafny_version/$dafnyZip" -OutFile "$env:TEMP\$dafnyZip"
+      Expand-Archive -Path "$env:TEMP\$dafnyZip" -DestinationPath "C:\dafny-$env:dafny_version" -Force
+      $env:PATH = "C:\dafny-$env:dafny_version\dafny;$env:PATH"
+      dafny --version
   - |-
     printf "@echo ************************************************************** Starting Tests..\n" > run-tests.bat
     printf "dotnet test -c %CONFIGURATION% --output Detailed --results-directory . --coverage --coverage-output-format cobertura --coverage-output Coverage-%APPVEYOR_PROJECT_NAME%.xml\n" >> run-tests.bat

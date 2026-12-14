@@ -16,6 +16,8 @@ The CAWD compiler communicates with other processes using pipes in both directio
 
 The CAWD compiler uses the `McMaster.Extensions.CommandLineUtils` package to parse the command line arguments.
 
+The compiler runs with the Roslyn assemblies of the C#V compiler, from the `C-Sharp-V.Compilers.Toolset` package, instead of the stock assemblies that the CawdEngine library references. The engine parses the code base with the Roslyn assemblies loaded by the compiler, whatever the client was built with, and the stock ones don't support the `implies` and `old` operators of C#V. The version of the toolset is based on the version of Roslyn that the engine references, and both are updated together.
+
 The compiler operates in a toolchain along with the following components:
 + The CawdTranslation library translates C# to Dafny.
 + The CawdEngine library takes a code base, uses the CawdTranslation library to translate it, runs the Dafny compiler and converts errors in Dafny format to make them point to the corresponding C# code.
