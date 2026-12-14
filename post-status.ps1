@@ -2,8 +2,9 @@
 # requires them: Stryker is too slow to run in CI.
 #
 # coverage.bat calls this script with -Record Start and -Record End, to record the commit and the state of the working
-# tree it tests. Run the script without arguments, through post-status.bat, once coverage.bat is over and the commit is
-# pushed. It posts nothing if the run did not test exactly the pushed HEAD commit.
+# tree it tests, then without arguments to post the result. It posts nothing if the run did not test exactly the pushed
+# HEAD commit. If the commit was not pushed yet, push it then run this script without arguments, rather than coverage.bat
+# again.
 param(
     [ValidateSet('', 'Start', 'End')]
     [string]$Record = ''
@@ -125,7 +126,7 @@ git -C $PSScriptRoot fetch --quiet origin
 if ($LastExitCode -ne 0) { throw 'git fetch failed.' }
 
 $RemoteBranchList = @(git -C $PSScriptRoot branch -r --contains $Head)
-if ($RemoteBranchList.Count -eq 0) { Stop-WithError "HEAD ($Head) is not pushed: push the branch first." }
+if ($RemoteBranchList.Count -eq 0) { Stop-WithError "HEAD ($Head) is not pushed. Push the branch, then run: powershell -ExecutionPolicy Bypass -File post-status.ps1." }
 
 Push-Location $PSScriptRoot
 try {
