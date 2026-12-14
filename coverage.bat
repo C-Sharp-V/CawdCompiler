@@ -14,10 +14,18 @@ set REPORTGENERATOR_VERSION=5.4.1
 set REPORTGENERATOR=ReportGenerator.%REPORTGENERATOR_VERSION%
 set REPORTGENERATOR_EXE=".\packages\%REPORTGENERATOR%\tools\net8.0\ReportGenerator.exe"
 
+rem The result is meant for the commit of a pull request, and nothing is pushed to master directly.
+set BRANCHNAME=
+for /f "delims=" %%i in ('git branch --show-current') do set BRANCHNAME=%%i
+if not "%BRANCHNAME%"=="master" goto branch_checked
+echo WARNING: The current branch is master. Press Ctrl+C to cancel, or any other key to continue.
+pause >nul
+:branch_checked
+
 rem The result is posted as statuses of the HEAD commit, so it must come from a run on a clean working tree.
 for /f "delims=" %%i in ('git status --porcelain') do goto error_dirty_tree
 
-rem Records the commit and working tree tested, for post-status.bat.
+rem Records the commit and working tree tested, to check before posting that they have not changed.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0post-status.ps1" -Record Start
 
 nuget install ReportGenerator -Version %REPORTGENERATOR_VERSION% -OutputDirectory packages
@@ -47,6 +55,10 @@ if exist .\CoverageReports\Summary.txt findstr /C:"coverage: " .\CoverageReports
 echo Mutation Score:
 rem The score is printed once all runs are over, since the output of the runs is too long to find them. Errors and ignored mutants are not part of the score.
 powershell -NoProfile -Command "foreach ($Name in @('\')) { $Path = '.\Test\%TESTPROJECTNAME%' + $Name + 'reports\mutation-report.json'; if (-not (Test-Path $Path)) { Write-Host ('  %PROJECTNAME%: no mutation report'); continue }; $Count = @{}; foreach ($File in (Get-Content -Raw $Path | ConvertFrom-Json).files.PSObject.Properties) { foreach ($Mutant in $File.Value.mutants) { $Count[$Mutant.status] = 1 + $Count[$Mutant.status] } }; $Detected = [int]$Count['Killed'] + [int]$Count['Timeout']; $Total = $Detected + [int]$Count['Survived'] + [int]$Count['NoCoverage']; $Score = if ($Total -gt 0) { (100 * $Detected / $Total).ToString('F2') + '%%' } else { 'n/a' }; Write-Host ('  {0}: {1} ({2} killed, {3} timeout, {4} survived, {5} no coverage)' -f $Score, '%PROJECTNAME%', [int]$Count['Killed'], [int]$Count['Timeout'], [int]$Count['Survived'], [int]$Count['NoCoverage']) }"
+
+echo.
+echo Commit Statuses:
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0post-status.ps1"
 
 goto end
 
