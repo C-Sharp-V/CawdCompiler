@@ -2,11 +2,12 @@ namespace CSharpV.Cawd.Compiler;
 
 using System;
 using System.IO.Pipes;
+using System.Security.Cryptography;
 using System.Threading;
 using CSharpV.Cawd.Interface;
 
 /// <summary>
-/// The operations of the system that the compiler server uses to create its pipes and start its threads, and the time it waits for the transfers on its pipes.
+/// The operations of the system that the compiler server uses to create its pipes, start its threads and choose a request at random, and the time it waits for the transfers on its pipes.
 /// </summary>
 internal sealed record ServerPlatform
 {
@@ -32,6 +33,11 @@ internal sealed record ServerPlatform
     /// Gets the method that starts a compilation thread. The default is <see cref="Thread.Start()"/>.
     /// </summary>
     public Action<Thread> StartThread { get; init; } = p => p.Start();
+
+    /// <summary>
+    /// Gets the method that chooses the index of a request at random, from the number of requests. The default is <see cref="RandomNumberGenerator.GetInt32(int)"/>.
+    /// </summary>
+    public Func<int, int> ChooseRequestIndex { get; init; } = RandomNumberGenerator.GetInt32;
 
     /// <summary>
     /// Gets the maximum time a compilation thread waits for each part of the data of a request, or for the client to read each part of the result. The default is <see cref="Constants.TransferTimeout"/> seconds.
