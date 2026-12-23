@@ -4,7 +4,6 @@ using System;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpV.Cawd.Interface;
@@ -153,7 +152,7 @@ internal sealed partial class CompilerServer
                 return false;
             }
 
-            long Key = KeyList[RandomNumberGenerator.GetInt32(KeyList.Length)];
+            long Key = KeyList[platform.ChooseRequestIndex(KeyList.Length)];
 
             if (RequestTable.TryRemove(Key, out request))
                 return true;

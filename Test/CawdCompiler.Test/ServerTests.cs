@@ -842,6 +842,51 @@ internal sealed class ServerTests
         Assert.That(VerifyCount, Is.EqualTo(5));
     }
 
+    // Each thread waits, before it removes the request, until the other has seen the same request: one of them always finds it already removed.
+    [Test]
+    public void TestRequestGrabbedByAnotherThread()
+    {
+        int MeetingCount = 0;
+        int VerifyCount = 0;
+
+        using Barrier Meeting = new(2);
+        ServerPlatform Platform = ServerPlatform.Default with
+        {
+            ChooseRequestIndex = p =>
+            {
+                if (Meeting.SignalAndWait(Sample.WaitTimeout))
+                    _ = Interlocked.Increment(ref MeetingCount);
+
+                return 0;
+            },
+        };
+        using ServerHost Host = new(
+            (id, codeBase, heartbeat, token) =>
+            {
+                _ = Interlocked.Increment(ref VerifyCount);
+                return Sample.Verified(id);
+            },
+            threadCount: 2,
+            platform: Platform);
+
+        VerificationResult Result;
+
+        using (TestClient Client = Host.Connect())
+        {
+            Client.Send(Sample.CreateRequest(Sample.CompilationId, Sample.CodeBase));
+            _ = Client.ReadUntilReady();
+            Result = Client.ReadResult();
+        }
+
+        ExitCode Code = Host.WaitForExit();
+
+        using IDisposable Scope = Assert.EnterMultipleScope();
+        Assert.That(Result, Is.EqualTo(Sample.Verified(Sample.CompilationId)));
+        Assert.That(MeetingCount, Is.EqualTo(2));
+        Assert.That(VerifyCount, Is.EqualTo(1));
+        Assert.That(Code, Is.EqualTo(ExitCode.Success));
+    }
+
     [Test]
     public void TestInactivity()
     {
