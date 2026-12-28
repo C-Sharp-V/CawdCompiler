@@ -102,7 +102,7 @@
         <PackageReference Include="C-Sharp-V.CawdEngine" Version="1.0.9" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdInterface-Debug" Version="1.1.1" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdInterface" Version="1.1.1" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
-        <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.5.1" PrivateAssets="All" />
+        <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.6.0" PrivateAssets="All" />
     </ItemGroup>
 
     <!-- The engine parses the code base with the Roslyn assemblies of the compiler: those of C#V are needed for the implies and old operators. The stock packages that the engine references are excluded. -->
