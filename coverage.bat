@@ -1,6 +1,10 @@
 @echo off
+rem Usage: coverage.bat [upload]
+rem With upload, the mutation report is sent to the Stryker dashboard, where it replaces the report of master.
 
 setlocal
+
+call "%~dp0..\..\Certification\set_tokens.bat"
 
 set PROJECTNAME=CawdCompiler
 set TESTPROJECTNAME=%PROJECTNAME%.Test
@@ -13,6 +17,11 @@ set RESULTFILEPATH="%~dp0Test\%TESTPROJECTNAME%\bin\%PLATFORM%\%CONFIGURATION%\%
 set REPORTGENERATOR_VERSION=5.4.1
 set REPORTGENERATOR=ReportGenerator.%REPORTGENERATOR_VERSION%
 set REPORTGENERATOR_EXE=".\packages\%REPORTGENERATOR%\tools\net8.0\ReportGenerator.exe"
+
+set REPORTPATH=.\Test\%TESTPROJECTNAME%\reports\mutation-report.json
+set UPLOADPATH=%TEMP%\mutation-report-%PROJECTNAME%.json
+
+if /i "%~1"=="upload" if not defined CSHARPV_CAWDCOMPILER_STRYKER_TOKEN goto error_no_token
 
 rem The result is meant for the commit of a pull request, and nothing is pushed to master directly.
 set BRANCHNAME=
@@ -60,6 +69,30 @@ echo.
 echo Commit Statuses:
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0post-status.ps1"
 
+if /i not "%~1"=="upload" goto end
+
+echo.
+echo Upload to the Stryker dashboard:
+if exist "%UPLOADPATH%" del "%UPLOADPATH%"
+rem The dashboard refuses a report over 100 MB. The lists of covering tests are most of its size, so they are emptied in the uploaded copy, which is outside the working tree to keep it clean.
+powershell -NoProfile -Command "$Text = [IO.File]::ReadAllText((Resolve-Path '%REPORTPATH%')); $Pattern = '\x22coveredBy\x22:\s*\[(?:[^\x22\]]|\x22(?:[^\x22\\]|\\.)*\x22)*\]'; $Text = [regex]::Replace($Text, $Pattern, ([char]34 + 'coveredBy' + [char]34 + ':[]')); [IO.File]::WriteAllText($env:UPLOADPATH, $Text)"
+if not exist "%UPLOADPATH%" goto error_upload_failed
+
+curl.exe --fail-with-body -X PUT -H "Content-Type: application/json" -H "X-Api-Key: %CSHARPV_CAWDCOMPILER_STRYKER_TOKEN%" --data-binary "@%UPLOADPATH%" https://dashboard.stryker-mutator.io/api/reports/github.com/C-Sharp-V/%PROJECTNAME%/master
+if errorlevel 1 goto error_upload_failed
+
+echo.
+del "%UPLOADPATH%"
+
+goto end
+
+:error_no_token
+echo ERROR: CSHARPV_CAWDCOMPILER_STRYKER_TOKEN is not set.
+goto end
+
+:error_upload_failed
+echo.
+echo ERROR: The mutation report was not uploaded.
 goto end
 
 :error_dirty_tree
