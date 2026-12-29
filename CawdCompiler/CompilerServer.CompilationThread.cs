@@ -206,12 +206,13 @@ internal sealed partial class CompilerServer
     // A client that stops sending, or that disconnects, before the data is complete was interrupted. The exception is handled by the loop of the compilation thread, which releases the pipe.
     private int ReadPart(Stream pipe, Memory<byte> buffer)
     {
+        const string Message = "The client disconnected before the request was complete.";
+
         using CancellationTokenSource TimeoutSource = new(platform.TransferTimeout);
         int Count = pipe.ReadAsync(buffer, TimeoutSource.Token).AsTask().GetAwaiter().GetResult();
 
-        // Stryker disable once String : The exception is discarded by the loop of the compilation thread, so its message is never seen.
         if (Count == 0)
-            throw new EndOfStreamException("The client disconnected before the request was complete.");
+            throw new EndOfStreamException(Message);
 
         ThreadBusy = true;
         return Count;
