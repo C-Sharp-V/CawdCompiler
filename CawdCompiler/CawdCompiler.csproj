@@ -10,15 +10,15 @@
 
         <AssemblyName>CawdCompiler</AssemblyName>
         <RootNamespace>CSharpV.Cawd.Compiler</RootNamespace>
-        <Version>1.1.8</Version>
+        <Version>1.1.9</Version>
         <Authors>David Le Bansais</Authors>
         <Company>C-Sharp-V</Company>
         <Product />
         <Title>C#V CAWD Compiler</Title>
         <Description>The C#V Contract Analysis With Dafny Compiler.</Description>
         <Copyright>Copyright © 2026 C-Sharp-V</Copyright>
-        <AssemblyVersion>1.1.8.14</AssemblyVersion>
-        <FileVersion>1.1.8.14</FileVersion>
+        <AssemblyVersion>1.1.9.15</AssemblyVersion>
+        <FileVersion>1.1.9.15</FileVersion>
         <RepositoryUrl>https://github.com/C-Sharp-V/CawdCompiler</RepositoryUrl>
         <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
 
@@ -98,11 +98,11 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="C-Sharp-V.CawdEngine-Debug" Version="1.0.10" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
-        <PackageReference Include="C-Sharp-V.CawdEngine" Version="1.0.10" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
+        <PackageReference Include="C-Sharp-V.CawdEngine-Debug" Version="1.0.12" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
+        <PackageReference Include="C-Sharp-V.CawdEngine" Version="1.0.12" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdInterface-Debug" Version="1.1.1" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" />
         <PackageReference Include="C-Sharp-V.CawdInterface" Version="1.1.1" Condition="'$(Configuration)|$(Platform)'!='Debug|x64'" />
-        <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.6.0" PrivateAssets="All" />
+        <PackageReference Include="C-Sharp-V.StrykerTools" Version="1.7.0" PrivateAssets="All" />
     </ItemGroup>
 
     <!-- The engine parses the code base with the Roslyn assemblies of the compiler: those of C#V are needed for the implies and old operators. The stock packages that the engine references are excluded. -->

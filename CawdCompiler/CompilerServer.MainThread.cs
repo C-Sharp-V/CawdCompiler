@@ -93,8 +93,8 @@ internal sealed partial class CompilerServer
         {
             OwnerTable[pipe.Name] = PipeOwner.None;
 
-            // Stryker disable once Statement : The next loop disconnects the client, unless the compiler stops for inactivity in between.
-            pipe.Disconnect();
+            // The next loop disconnects the client, unless the compiler stops for inactivity in between.
+            _ = Always.Do(pipe.Disconnect);
         }
     }
 

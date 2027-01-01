@@ -29,6 +29,30 @@ matrix:
 # set this flag to immediately finish build once one of the jobs fails.
   fast_finish: true
 
+# The build of master that follows the merge of a pull request only makes the packages, without running the tests again, if
+# they passed on the same files. All these conditions must be met, and the tests run if one of them cannot be checked:
+# - The commit is the merge of a branch.
+# - The files are those of the branch: if something else had been merged in between, they would be different.
+# - The last build of the pull request, for the last commit of the branch, succeeded.
+install:
+  - ps: |
+      $env:SKIP_TESTS = 'false'
+      if ($env:APPVEYOR_PULL_REQUEST_NUMBER) { return }
+      $commits = @((git rev-list --parents -n 1 HEAD) -split ' ')                         # The commit, followed by its parents.
+      if ($commits.Count -ne 3) { Write-Host 'The tests run: this commit is not the merge of a branch.'; return }
+      $branch = $commits[2]
+      if ((git rev-parse "HEAD^{tree}") -ne (git rev-parse "$branch^{tree}")) { Write-Host 'The tests run: the files are not those of the branch.'; return }
+      try {
+        $history = Invoke-RestMethod -Uri "https://ci.appveyor.com/api/projects/$env:APPVEYOR_ACCOUNT_NAME/$env:APPVEYOR_PROJECT_SLUG/history?recordsNumber=50" -TimeoutSec 60
+      } catch {
+        Write-Host "The tests run: the builds of the pull request cannot be read. $_"
+        return
+      }
+      $build = $history.builds | Where-Object { $_.pullRequestId -and $_.branch -eq $env:APPVEYOR_REPO_BRANCH -and $_.pullRequestHeadCommitId -eq $branch } | Select-Object -First 1
+      if (-not $build -or $build.status -ne 'success') { Write-Host "The tests run: no successful build of the pull request for commit $branch."; return }
+      Write-Host "The tests are skipped: they passed on the same files in build $($build.version), for pull request #$($build.pullRequestId)."
+      $env:SKIP_TESTS = 'true'
+
 before_build:
   - nuget restore %APPVEYOR_PROJECT_NAME%.slnx
   - nuget install CodecovUploader -Version %codecov_uploader_version% -OutputDirectory packages
@@ -52,6 +76,7 @@ after_build:
 before_test:
   # The tests run Dafny, whose release includes the Z3 solver it looks for in its own z3\bin folder.
   - ps: |
+      if ($env:SKIP_TESTS -eq 'true') { return }
       $dafnyZip = "dafny-$env:dafny_version-x64-windows-2022.zip"
       Invoke-WebRequest -Uri "https://github.com/dafny-lang/dafny/releases/download/v$env:dafny_version/$dafnyZip" -OutFile "$env:TEMP\$dafnyZip"
       Expand-Archive -Path "$env:TEMP\$dafnyZip" -DestinationPath "C:\dafny-$env:dafny_version" -Force
@@ -66,10 +91,10 @@ before_test:
     printf "powershell $ErrorActionPreference = 'Stop'; $opencover_summary = Get-Content .\CoverageReports\Summary.txt -Raw ; Write-Output $opencover_summary ; $pattern = 'Branch coverage' + [char]0x003A + ' 100' + [char]0x0025 ; if ($opencover_summary -NotMatch $pattern) { exit -1 } || exit /b 1\n" >> after-test.bat
 
 test_script:
-  - call run-tests.bat
+  - if not "%SKIP_TESTS%"=="true" call run-tests.bat
 
 after_test:
-  - call after-test.bat
+  - if not "%SKIP_TESTS%"=="true" call after-test.bat
 
 # The publish-nuget.yml workflow downloads the packages of a build of master from here.
 artifacts:
